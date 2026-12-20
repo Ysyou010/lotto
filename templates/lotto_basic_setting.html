@@ -18,6 +18,7 @@
       {{ macros.setting_input_text('user_id', 'ID', desc=None, value=arg['user_id'], col=3) }}
       {{ macros.setting_input_text('user_passwd', 'PW', desc=None, value=arg['user_passwd'], col=3, type="password") }}
       {{ macros.setting_radio_with_value('notify_mode', '알림 모드', [['none', '없음'], ['always', '항상'], ['real_buy', '실제 구입시. 예치금 부족']], desc=['메시지 ID : lotto'], value=arg['notify_mode']) }}
+      {{ macros.setting_input_text_and_buttons('notify_discord_webhook', 'Discord Webhook', [['test_webhook_btn', '테스트 전송']], value=arg['notify_discord_webhook'], desc=['실제 구매 완료 시 구매일시·회차·번호·영수증을 전송합니다. 비워두면 전송하지 않음']) }}
       {{ macros.m_hr() }}
       {{ macros.setting_radio_with_value('driver_mode', 'Selenium 드라이버 모드', [['local', '로컬'], ['remote', '리모트']], desc=None, value=arg['driver_mode']) }}
       <div id="local_div" class="collapse">
@@ -73,6 +74,11 @@ $("body").on('click', '#test_info_btn', function(e){
     str = html + '<br>' + str;
     $('#modal_body').html(str);
   });
+});
+
+$("body").on('click', '#test_webhook_btn', function(e){
+  e.preventDefault();
+  globalSendCommand('test_webhook', $('#notify_discord_webhook').val(), null, null);
 });
 
 $("body").on('click', '#test_buy_btn', function(e){

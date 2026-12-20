@@ -1,10 +1,12 @@
 import base64
+import json
 import random
 import os
 import time
 import traceback
 from io import BytesIO
 
+import requests
 from PIL import Image
 from support import SupportDiscord
 from tool import ToolNotify
@@ -34,6 +36,7 @@ class ModuleBasic(PluginModuleBase):
             f'charge_money': '20000',
             f'buy_data': '',
             f'notify_mode': 'always',
+            f'notify_discord_webhook': '',
             f'buy_mode_one_of_week': 'True',
         }
         self.web_list_model = ModelLottoItem
@@ -70,6 +73,36 @@ class ModuleBasic(PluginModuleBase):
         except Exception:
             return str(v)
 
+    def _discord_send(self, webhook_url, ret, img_bytes=None, test=False):
+        """구매 결과를 디스코드 웹훅으로 전송 (영수증 스크린샷 첨부)"""
+        buy = ret.get('buy') or {}
+        buy_list = buy.get('buy_list') or []
+        labels = 'ABCDE'
+        lines = []
+        for i, nums in enumerate(buy_list):
+            label = labels[i] if i < len(labels) else str(i + 1)
+            lines.append(f"`{label}` " + ' '.join(f"{int(n):02d}" for n in nums))
+
+        title = '🎱 **로또 구매 완료**' + (' (테스트)' if test else '')
+        content = title
+        content += f"\n구매일시 : {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+        content += f"\n회차 : {buy.get('round', '-')}회"
+        content += f"\n구매 수 : {len(buy_list)}게임 ({len(buy_list) * 1000:,}원)"
+        content += "\n\n" + ('\n'.join(lines) if lines else '번호 정보 없음')
+        content += f"\n\n예치금 잔액 : {self._fmt_won(ret.get('deposit'))}"
+
+        payload = {'content': content}
+        if img_bytes:
+            res = requests.post(
+                webhook_url,
+                data={'payload_json': json.dumps(payload)},
+                files={'file': ('receipt.png', img_bytes, 'image/png')},
+                timeout=15,
+            )
+        else:
+            res = requests.post(webhook_url, json=payload, timeout=10)
+        res.raise_for_status()
+
     def process_menu(self, sub, req):
         arg = P.ModelSetting.to_dict()
         if sub == 'setting':
@@ -79,6 +112,20 @@ class ModuleBasic(PluginModuleBase):
 
     def process_command(self, command, arg1, arg2, arg3, req):
         ret = {'ret': 'success'}
+        if command == 'test_webhook':
+            webhook_url = (arg1 or P.ModelSetting.get('notify_discord_webhook') or '').strip()
+            if not webhook_url:
+                return jsonify({'ret': 'warning', 'msg': '디스코드 웹훅 URL을 입력하세요.'})
+            sample = {
+                'deposit': 15000,
+                'buy': {'round': '0000', 'buy_list': [['1', '7', '13', '22', '34', '45'], ['3', '9', '18', '27', '36', '41']]},
+            }
+            try:
+                self._discord_send(webhook_url, sample, test=True)
+                return jsonify({'ret': 'success', 'msg': '테스트 메시지를 전송했습니다.'})
+            except Exception as e:
+                logger.error(f'Discord webhook test failed: {str(e)}')
+                return jsonify({'ret': 'danger', 'msg': f'전송 실패: {str(e)}'})
         if command == 'test_info' or command == 'test_buy':
             data = self.do_action(mode=command)
             if data.get('status') == 'fail':
@@ -147,6 +194,14 @@ class ModuleBasic(PluginModuleBase):
                 db_item.data = ret
                 db_item.img = img_url
                 db_item.save()
+
+                discord_webhook = (P.ModelSetting.get('notify_discord_webhook') or '').strip()
+                if discord_webhook:
+                    try:
+                        self._discord_send(discord_webhook, ret, img_bytes=img_bytes)
+                        logger.info('Lotto Discord notification sent')
+                    except Exception as e:
+                        logger.error(f'Lotto Discord notification failed: {str(e)}')
 
             if noti_mode == 'always':
                 notify = True
